@@ -1,0 +1,11 @@
+# Monthly, one pull request for every GitHub Actions update, so the commit pins in
+# ci.yml don't fall behind (actions/checkout@v4 ran on the retired Node 20 for months).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

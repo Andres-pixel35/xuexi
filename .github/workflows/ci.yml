@@ -1,0 +1,99 @@
+name: CI
+
+# Actions are pinned to a commit (a tag can be moved); Dependabot proposes updates.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The token only needs to read the repository (checkout). Anything else, such as a
+# compromised action or a dependency's build script, can then not push with it.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  # The oldest Rust that builds every dependency (rust-version in Cargo.toml).
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.95.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked
+
+  # Build and test the way the README tells each distribution to: its own
+  # Rust when new enough, rustup otherwise.
+  distro:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["archlinux:latest", "ubuntu:latest", "fedora:latest"]
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install a C compiler and the distribution's Rust
+        run: |
+          case "${{ matrix.image }}" in
+            archlinux*) pacman -Syu --noconfirm --needed base-devel rust git ;;
+            ubuntu*) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential curl ca-certificates git rustc cargo ;;
+            fedora*) dnf install -y gcc rust cargo git curl ;;
+          esac
+      - name: Use rustup if that Rust is older than 1.95
+        run: |
+          have=$(rustc --version | cut -d' ' -f2)
+          echo "Distribution Rust: $have"
+          if [ "$(printf '%s\n' 1.95.0 "$have" | sort -V | head -1)" != 1.95.0 ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustc --version && cargo test --locked
+
+  # A clean install on Arch with the PKGBUILD, then a real setup and a few
+  # commands against the dictionary it builds.
+  arch-package:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel rust git fontconfig
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: makepkg as a normal user
+        run: |
+          useradd -m builder
+          chown -R builder "$GITHUB_WORKSPACE"
+          cd packaging/arch
+          su builder -c 'makepkg --noconfirm -c'
+          # -c removed the build files, crates included (CARGO_HOME is inside them).
+          test ! -e src && test ! -e /home/builder/.cargo
+          pacman -U --noconfirm xuexi-*.pkg.tar.zst
+      - name: Setup and first commands
+        run: |
+          xuexi --version
+          { xuexi search 爱 || true; } 2>&1 | grep 'not set up yet'
+          xuexi setup --keep-downloads
+          xuexi setup | grep 'already set up'
+          # A damaged dictionary is rebuilt, from the kept downloads (then deleted).
+          echo junk > "${XDG_DATA_HOME:-$HOME/.local/share}/xuexi/dictionary.db"
+          { xuexi search 爱 || true; } 2>&1 | grep 'damaged'
+          xuexi setup | grep 'Setup will rebuild it'
+          xuexi search 爱 --limit 3
+          xuexi show 学
+          xuexi mark 绿 learning
+          xuexi strokes 爱好 | tail -2
+          xuexi stats

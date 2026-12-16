@@ -1,0 +1,8 @@
+/target
+/packaging/arch/src
+/packaging/arch/pkg
+/packaging/arch/*.pkg.tar.*
+
+# Local Claude Code settings and MCP configuration.
+/.claude/
+/.mcp.json

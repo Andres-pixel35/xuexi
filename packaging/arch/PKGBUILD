@@ -1,0 +1,55 @@
+# Builds xuexi from the checkout this file is in:
+#   cd packaging/arch && makepkg -sirc
+# (-c deletes the build files afterwards, -r the build-only packages it installed.)
+# It lives in its own folder because makepkg works in ./src and ./pkg next to
+# the PKGBUILD (and `makepkg -C` deletes ./src), which must not be the code.
+pkgname=xuexi
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Offline Chinese study tool for the terminal: dictionary, HSK lists, stroke order and spaced review'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Andres-pixel35/xuexi'
+license=('MIT')
+depends=('gcc-libs' 'glibc')
+makedepends=('cargo')
+# makepkg's LTO compiles the bundled C code (SQLite, aws-lc) to GCC bitcode,
+# which the Rust linker cannot read ("undefined symbol: sqlite3_reset").
+options=('!lto')
+optdepends=(
+  'noto-fonts-cjk: a Chinese font, needed to show 汉字'
+  'fcitx5: switched off outside text boxes so letter keys reach the app'
+  'ibus: switched off outside text boxes so letter keys reach the app'
+)
+
+# The sources are the checkout two folders up. Everything the build downloads or makes
+# (crates in CARGO_HOME, the target folder) goes to $srcdir, so `makepkg -c` removes it.
+_repo() {
+  cd "$startdir/../.."
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_HOME="$srcdir/cargo-home"
+  export CARGO_TARGET_DIR="$srcdir/target"
+}
+
+prepare() {
+  _repo
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  _repo
+  cargo build --frozen --release
+}
+
+check() {
+  _repo
+  cargo test --frozen --release
+}
+
+package() {
+  _repo
+  install -Dm755 "$srcdir/target/release/xuexi" "$pkgdir/usr/bin/xuexi"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 NOTICE "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 docs/*.md -t "$pkgdir/usr/share/doc/$pkgname/docs/"
+}

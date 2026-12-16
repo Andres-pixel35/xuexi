@@ -1,0 +1,26 @@
+[package]
+name = "xuexi"
+version = "0.1.0"
+edition = "2024"
+# fsrs 7 uses cfg_select!, stable since Rust 1.95.
+rust-version = "1.95"
+description = "Offline Chinese study tool for the terminal: dictionary, HSK lists, stroke order and spaced review"
+license = "MIT"
+repository = "https://github.com/Andres-pixel35/xuexi"
+
+[dependencies]
+bzip2 = "0.6"
+clap = { version = "4", features = ["derive"] }
+crossterm = "0.29"
+csv = "1"
+ferrous-opencc = "0.4"
+flate2 = "1"
+fsrs = "7"
+ratatui = "0.30"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-normalization = "0.1"
+unicode-width = "0.2"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }

@@ -1,0 +1,51 @@
+学西汉语 (xuexi)
+Copyright (c) 2026 Andres. The program is under the MIT licence (see LICENSE).
+
+DICTIONARY DATA
+
+No dictionary data is included in this repository or in the program.
+`xuexi setup` downloads the sources below once and builds
+dictionary.db on your computer. The data keeps its own licence:
+
+  Characters: hanzidict (https://github.com/sinobaba/hanzidict), commit 9bbe0b0
+    Character tables (characters.csv, char_pronunciations.csv): facts from
+    the official standard 《通用规范汉字表》 (2013), State Council of the
+    People's Republic of China; no licence required.
+    Definitions (glosses.csv): MIT, Copyright (c) 2026 HanziDict
+    (https://hanzidict.org). Rows from zdic.net (汉典) are CC0 1.0.
+
+  Words: CC-CEDICT (https://www.mdbg.net/chinese/dictionary?page=cc-cedict)
+    Creative Commons Attribution-ShareAlike 4.0 International.
+    Copyright the CC-CEDICT contributors (https://cc-cedict.org).
+    The dictionary.db that setup builds is an adaptation of CC-CEDICT;
+    if you share that file, share it under CC BY-SA 4.0.
+
+  HSK levels: ofou/hsk (https://github.com/ofou/hsk), commit 14d4612
+    MIT, Copyright (c) 2021 Shawky. HSK 2025 syllabus (levels 1 to 6, 7-9).
+
+  Example sentences: Tatoeba (https://tatoeba.org)
+    Creative Commons Attribution 2.0 France: the sentences, their English
+    translations and their pinyin transcriptions. Each sentence is shown
+    with the names of the members who wrote it, its translations and its
+    pinyin.
+
+  Stroke order: Make Me a Hanzi (https://github.com/skishore/makemeahanzi),
+    graphics.txt, commit bddc96d
+    Arphic Public License; derived from the fonts Arphic PL KaitiM GB and
+    Arphic PL UKai by Arphic Technology Co., Ltd.
+
+  Radicals and stroke counts: Unicode Character Database 17.0.0
+    (Unihan.zip, CJKRadicals.txt)
+    Unicode License v3, Copyright (c) 1991-2025 Unicode, Inc.
+
+  Traditional to simplified conversion: OpenCC rules, through the
+    ferrous-opencc crate (Apache License 2.0).
+
+RUST CRATES
+
+The program is built from the Rust crates listed in Cargo.lock, all under
+permissive licences: MIT, Apache 2.0, BSD-3-Clause, ISC, Zlib, Unicode,
+bzip2-1.0.6, CDLA-Permissive-2.0 and WTFPL (most offer MIT or Apache 2.0).
+Each crate's licence text is in its source package; `cargo metadata`
+lists them. SQLite, built into the program through
+rusqlite, is in the public domain.
