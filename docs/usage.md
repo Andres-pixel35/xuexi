@@ -98,6 +98,56 @@ xuexi list --hsk 3 --type word | less
 xuexi export --format json -o ~/backup/xuexi.json
 ```
 
+### Import file format
+
+An export is always accepted as it is. To write your own file, use one of these:
+
+- **CSV:** a folder with `progress.csv`, `reviews.csv` or both, or a single `.csv` file. The first line is a header, and its column names (not their order) decide what the file is. A file with a `reviewed_at` column holds reviews. One with a `status` column holds progress. Extra columns are ignored.
+- **JSON:** a file ending in `.json`, with `format_version` set to `1` and the lists `items` and `reviews`. Either list may be left out.
+
+```json
+{
+  "format_version": 1,
+  "items": [
+    { "kind": "word", "hanzi": "爱人", "pinyin": "ai4 ren5", "status": "learning", "status_changed_at": "2026-12-13T18:58:07Z" }
+  ],
+  "reviews": [
+    { "kind": "word", "hanzi": "爱人", "pinyin": "ai4 ren5", "reviewed_at": "2026-12-13T19:00:00Z", "typed": "ai4ren", "correct": true, "rating": 3 }
+  ]
+}
+```
+
+The same data as CSV, `progress.csv`:
+
+```csv
+kind,hanzi,pinyin,status,status_changed_at
+word,爱人,ai4 ren5,learning,2026-12-13T18:58:07Z
+```
+
+and `reviews.csv`:
+
+```csv
+kind,hanzi,pinyin,reviewed_at,typed,correct,rating
+word,爱人,ai4 ren5,2026-12-13T19:00:00Z,ai4ren,true,3
+```
+
+| Field | Progress (`items`) | Reviews | Accepted values |
+| --- | --- | --- | --- |
+| `kind` | yes | yes | `char` or `word`. The dictionary's own kind is used either way |
+| `hanzi` | yes | yes | Simplified characters, as in the dictionary |
+| `pinyin` | yes | yes | The CC-CEDICT reading, with syllables split by spaces and tone numbers: `ai4 ren5`, `lv4`. Case doesn't matter, and `u:` is the same as `v` |
+| `status` | yes | | `new`, `learning` or `known` |
+| `status_changed_at`, `reviewed_at` | yes | yes | UTC time, like `2026-12-13T18:58:07Z`. Fractions of a second and other offsets are accepted |
+| `typed` | | yes | The answer typed. It may be empty |
+| `correct` | | yes | `true` or `false` |
+| `rating` | | yes | `1` (Again) to `4` (Easy) |
+| `due_at`, `stability`, `difficulty` | optional | | Ignored on import. They are worked out again from the reviews |
+
+The import skips and lists any row that is malformed, that has no matching hanzi and reading in the dictionary, or that is dated more than a day in the future. Everything else is merged:
+- A review you already have (same entry, same time) is not added again.
+- For each entry, the newer `status_changed_at` wins.
+- An entry that has reviews but no status becomes learning.
+
 ## Your files
 
 | File | What it is |
