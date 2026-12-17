@@ -12,6 +12,7 @@ use super::widgets::{self, Columns, scroll_to, text};
 use crate::dict::Dict;
 use crate::entry::{self, Entry, Filter, level_short};
 use crate::error::Result;
+use crate::progress::{self, Status};
 use crate::search;
 use crate::setup::thousands;
 
@@ -21,10 +22,12 @@ const GROUP_SHOWN: usize = 50;
 const HIDDEN_SHOWN: usize = 8;
 /// Width of the preview pane right of the list, with its rule.
 pub const PREVIEW: u16 = 36;
+/// The status column: `learning` and a space.
+const STATUS_W: usize = 9;
 
 enum Row {
     Header(String),
-    Entry(Entry),
+    Entry(Entry, Status),
     Note(String),
     /// A dim line at the left edge.
     Plain(String),
@@ -48,20 +51,22 @@ pub struct SearchTab {
     top: usize,
     /// Size of the full list.
     total: usize,
-    /// A window of the full list: its offset and entries.
-    page: (usize, Vec<Entry>),
+    /// A window of the full list: its offset, and its entries with their statuses.
+    page: (usize, Vec<(Entry, Status)>),
     /// The text and filter the view was built for.
     built: Option<(String, Filter)>,
     /// Rows the list showed at the last draw, for paging.
     page_h: usize,
+    /// Set when progress may have changed: statuses are read again, keeping the place.
+    pub dirty: bool,
 }
 
 impl SearchTab {
     pub fn new() -> SearchTab {
         SearchTab {
             input: TextInput::default(),
-            // The box is ready to type in from the start.
-            editing: true,
+            // `/` gives the box focus; until then letters are keys.
+            editing: false,
             view: View::Full,
             sel: 0,
             top: 0,
@@ -69,22 +74,29 @@ impl SearchTab {
             page: (0, Vec::new()),
             built: None,
             page_h: 10,
+            dirty: false,
         }
     }
 
-    /// Rebuilds the view if the text or the filter changed.
+    /// Rebuilds the view if the text or the filter changed, or progress may have (then the
+    /// selection stays where it was).
     pub fn refresh(&mut self, dict: &Dict, filter: &Filter) -> Result<()> {
         let raw = self.input.text();
-        if self.built.as_ref().is_some_and(|(t, f)| *t == raw && f == filter) {
+        let same = self.built.as_ref().is_some_and(|(t, f)| *t == raw && f == filter);
+        if same && !std::mem::take(&mut self.dirty) {
             return Ok(());
         }
         self.built = Some((raw.clone(), filter.clone()));
+        // Where the list was, to keep when only statuses changed.
+        let kept = same.then_some((self.sel, self.top));
         self.sel = 0;
         self.top = 0;
         self.page = (usize::MAX, Vec::new());
         if crate::text::clean(&raw).is_empty() {
             self.total = entry::count(dict, filter)?;
             self.view = View::Full;
+            // Clamped to the list when it is drawn.
+            (self.sel, self.top) = kept.unwrap_or_default();
             return Ok(());
         }
         let results = search::search(dict, &raw, filter)?;
@@ -121,10 +133,14 @@ impl SearchTab {
             if g.kind == search::GroupKind::WordsInText {
                 rows.push(Row::Blank);
             }
-            let shown = &g.hits[..g.hits.len().min(GROUP_SHOWN)];
-            rows.extend(search::load(dict, shown)?.into_iter().map(Row::Entry));
-            if g.hits.len() > shown.len() {
-                let more = thousands(g.hits.len() - shown.len());
+            let shown = search::load(dict, &g.hits[..g.hits.len().min(GROUP_SHOWN)])?;
+            let statuses = progress::statuses(dict, &shown)?;
+            rows.extend(shown.into_iter().map(|e| {
+                let status = statuses.get(&e.id).copied().unwrap_or(Status::New);
+                Row::Entry(e, status)
+            }));
+            if g.hits.len() > GROUP_SHOWN {
+                let more = thousands(g.hits.len() - GROUP_SHOWN);
                 rows.push(Row::Note(format!("{more} more; type more to narrow")));
             }
             if !g.hidden.is_empty() {
@@ -134,7 +150,10 @@ impl SearchTab {
                 )));
             }
         }
-        self.sel = rows.iter().position(|r| matches!(r, Row::Entry(_))).unwrap_or(0);
+        let first = rows.iter().position(|r| matches!(r, Row::Entry(..))).unwrap_or(0);
+        (self.sel, self.top) = kept
+            .filter(|&(i, _)| matches!(rows.get(i), Some(Row::Entry(..))))
+            .unwrap_or((first, 0));
         self.view = View::Results(rows);
         Ok(())
     }
@@ -153,6 +172,7 @@ impl SearchTab {
                 ("Enter", "open"),
                 ("j k", "move"),
                 ("/", "search"),
+                ("y", "copy"),
                 ("f", "filter"),
                 ("h", "outside HSK"),
                 ("q", "quit"),
@@ -207,7 +227,7 @@ impl SearchTab {
                 let entries: Vec<usize> = rows
                     .iter()
                     .enumerate()
-                    .filter(|(_, r)| matches!(r, Row::Entry(_)))
+                    .filter(|(_, r)| matches!(r, Row::Entry(..)))
                     .map(|(i, _)| i)
                     .collect();
                 let Some(at) = entries.iter().position(|&i| i == self.sel) else {
@@ -220,11 +240,12 @@ impl SearchTab {
         }
     }
 
-    fn selected(&mut self, dict: &Dict, filter: &Filter) -> Result<Option<Entry>> {
+    /// The entry under the cursor, if the list shows one.
+    pub fn selected(&mut self, dict: &Dict, filter: &Filter) -> Result<Option<Entry>> {
         Ok(match &self.view {
             View::Full => entry::list(dict, filter, self.sel, 1)?.into_iter().next(),
             View::Results(rows) => match rows.get(self.sel) {
-                Some(Row::Entry(e)) => Some(e.clone()),
+                Some(Row::Entry(e, _)) => Some(e.clone()),
                 _ => None,
             },
             _ => None,
@@ -249,12 +270,12 @@ impl SearchTab {
                 self.page_h = list.height.saturating_sub(2) as usize;
                 self.top = scroll_to(self.sel, self.top, self.page_h);
                 // The group heading stays visible above the first match.
-                if self.top > 0 && rows[..self.sel].iter().all(|r| !matches!(r, Row::Entry(_))) {
+                if self.top > 0 && rows[..self.sel].iter().all(|r| !matches!(r, Row::Entry(..))) {
                     self.top = 0;
                 }
                 draw_results(buf, list, rows, self.sel, self.top);
                 match rows.get(self.sel) {
-                    Some(Row::Entry(e)) => Some(e.clone()),
+                    Some(Row::Entry(e, _)) => Some(e.clone()),
                     _ => None,
                 }
             }
@@ -304,14 +325,23 @@ fn draw_full(tab: &mut SearchTab, buf: &mut Buffer, list: Rect, dict: &Dict, fil
     tab.sel = tab.sel.min(tab.total - 1);
     tab.top = scroll_to(tab.sel, tab.top, h);
     if tab.page.0 != tab.top || tab.page.1.len() < h.min(tab.total - tab.top) {
-        tab.page = (tab.top, entry::list(dict, filter, tab.top, h)?);
+        let entries = entry::list(dict, filter, tab.top, h)?;
+        let statuses = progress::statuses(dict, &entries)?;
+        let page = entries
+            .into_iter()
+            .map(|e| {
+                let status = statuses.get(&e.id).copied().unwrap_or(Status::New);
+                (e, status)
+            })
+            .collect();
+        tab.page = (tab.top, page);
     }
     let entries = &tab.page.1;
-    let cols = Columns::fit(entries.iter(), (rows.width - 1) as usize, 4);
+    let cols = Columns::fit(entries.iter().map(|(e, _)| e), (rows.width - 1) as usize, STATUS_W + 4);
     let names = Rect::new(rows.left(), list.top() + 1, rows.width - 1, 1);
-    widgets::column_names(buf, names, &cols, &[("HSK", 4)]);
-    for (i, e) in entries.iter().enumerate() {
-        let tail = vec![(widgets::level_cell(e), theme::dim())];
+    widgets::column_names(buf, names, &cols, &[("Status", STATUS_W), ("HSK", 4)]);
+    for (i, (e, status)) in entries.iter().enumerate() {
+        let cells = tail(e, *status);
         let row_area = Rect::new(rows.left(), rows.top(), rows.width - 1, rows.height);
         widgets::entry_row(
             buf,
@@ -319,7 +349,7 @@ fn draw_full(tab: &mut SearchTab, buf: &mut Buffer, list: Rect, dict: &Dict, fil
             rows.top() + i as u16,
             e,
             &cols,
-            &tail,
+            &cells,
             tab.top + i == tab.sel,
         );
     }
@@ -331,7 +361,19 @@ fn draw_full(tab: &mut SearchTab, buf: &mut Buffer, list: Rect, dict: &Dict, fil
         thousands(tab.total)
     );
     text(buf, list, 1, list.bottom() - 1, &count, theme::dim());
-    Ok(entries.get(tab.sel - tab.top).cloned())
+    Ok(entries.get(tab.sel - tab.top).map(|(e, _)| e.clone()))
+}
+
+/// The status and HSK cells of a row. New is dim, so learning and known stand out.
+fn tail(e: &Entry, status: Status) -> Vec<(String, ratatui::style::Style)> {
+    let style = match status {
+        Status::New => theme::dim(),
+        s => widgets::status_style(s),
+    };
+    vec![
+        (crate::text::pad(status.as_str(), STATUS_W), style),
+        (widgets::level_cell(e), theme::dim()),
+    ]
 }
 
 /// The results: title, column names, then the groups from row `top`.
@@ -342,13 +384,13 @@ fn draw_results(buf: &mut Buffer, area: Rect, rows: &[Row], sel: usize, top: usi
     let cols = Columns::fit(
         shown
             .iter()
-            .filter_map(|r| if let Row::Entry(e) = r { Some(e) } else { None }),
+            .filter_map(|r| if let Row::Entry(e, _) = r { Some(e) } else { None }),
         (list.width - 1) as usize,
-        4,
+        STATUS_W + 4,
     );
     let row_area = Rect::new(list.left(), list.top(), list.width - 1, list.height);
     let names = Rect::new(list.left(), area.top() + 1, list.width - 1, 1);
-    widgets::column_names(buf, names, &cols, &[("HSK", 4)]);
+    widgets::column_names(buf, names, &cols, &[("Status", STATUS_W), ("HSK", 4)]);
     for (i, row) in shown.iter().enumerate() {
         let y = list.top() + i as u16;
         match row {
@@ -361,9 +403,8 @@ fn draw_results(buf: &mut Buffer, area: Rect, rows: &[Row], sel: usize, top: usi
             Row::Plain(s) => {
                 text(buf, row_area, 1, y, s, theme::dim());
             }
-            Row::Entry(e) => {
-                let tail = vec![(widgets::level_cell(e), theme::dim())];
-                widgets::entry_row(buf, row_area, y, e, &cols, &tail, top + i == sel);
+            Row::Entry(e, status) => {
+                widgets::entry_row(buf, row_area, y, e, &cols, &tail(e, *status), top + i == sel);
             }
             Row::Blank => {}
         }
@@ -374,10 +415,11 @@ fn draw_results(buf: &mut Buffer, area: Rect, rows: &[Row], sel: usize, top: usi
 fn draw_hidden(buf: &mut Buffer, area: Rect, entries: &[Entry], n: usize, filter: &Filter) {
     let y = area.top() + 6;
     let outside = filter.levels.is_empty() && !filter.outside_hsk;
-    let scope = if outside {
-        "in HSK".to_string()
+    let mut scope = Vec::new();
+    if outside {
+        scope.push("in HSK".to_string());
     } else if !filter.levels.is_empty() {
-        format!(
+        scope.push(format!(
             "in HSK {}",
             filter
                 .levels
@@ -385,13 +427,22 @@ fn draw_hidden(buf: &mut Buffer, area: Rect, entries: &[Entry], n: usize, filter
                 .map(|l| level_short(*l))
                 .collect::<Vec<_>>()
                 .join(", ")
-        )
-    } else if filter.chars {
-        "among characters".into()
+        ));
+    }
+    match (filter.chars, filter.words) {
+        (true, false) => scope.push("among characters".into()),
+        (false, true) => scope.push("among words".into()),
+        _ => {}
+    }
+    if filter.by_status() {
+        scope.push(format!("that is {}", filter.describe_statuses(" or ")));
+    }
+    let line = if scope.is_empty() {
+        "No match.".to_string()
     } else {
-        "among words".into()
+        format!("No match {}.", scope.join(" "))
     };
-    text(buf, area, 3, y, &format!("No match {scope}."), theme::fg());
+    text(buf, area, 3, y, &line, theme::fg());
     let what = if n == 1 {
         "1 match is".to_string()
     } else {

@@ -175,7 +175,16 @@ fn pinyin_matches(dict: &Dict, q: &[QuerySyllable], filter: &Filter) -> Result<(
         .filter_map(|e| pinyin::match_query(&e.pinyin, q).map(|m| (m, e)))
         .collect();
     all.sort_by_key(|(m, e)| (e.hsk.is_none(), *m, e.id));
-    let (hits, hidden): (Vec<_>, Vec<_>) = all.into_iter().map(|(_, e)| e).partition(|e| filter.allows(e));
+    let statuses = if filter.by_status() {
+        crate::progress::statuses_by_id(dict)?
+    } else {
+        Default::default()
+    };
+    let status = |e: &Entry| statuses.get(&e.id).copied().unwrap_or(crate::progress::Status::New);
+    let (hits, hidden): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .map(|(_, e)| e)
+        .partition(|e| filter.allows(e) && filter.allows_status(status(e)));
     Ok((
         hits.iter().map(|e| e.id).collect(),
         hidden.iter().map(|e| e.id).collect(),

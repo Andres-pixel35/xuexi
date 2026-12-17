@@ -373,6 +373,20 @@ pub fn statuses(dict: &Dict, entries: &[Entry]) -> Result<std::collections::Hash
     Ok(out)
 }
 
+/// Every recorded status, by entry id. Entries not listed are new.
+pub fn statuses_by_id(dict: &Dict) -> Result<std::collections::HashMap<i64, Status>> {
+    let mut stmt = dict.db.prepare_cached(
+        "SELECT e.id, i.status FROM items i CROSS JOIN entries e ON e.simp = i.hanzi AND e.pinyin = i.pinyin",
+    )?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, s)| Some((id, Status::parse(&s)?)))
+        .collect())
+}
+
 /// One HSK level's line on the Progress screen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LevelCount {

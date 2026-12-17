@@ -65,6 +65,8 @@ impl MyList {
             return Ok(());
         }
         self.dirty = false;
+        // My list keeps its own statuses, so the filter's are left out.
+        let filter = &filter.any_status();
         let mut rows = progress::my_list(dict, filter, &wanted(self.shown))?;
         let raw = self.input.text();
         if !crate::text::clean(&raw).is_empty() {
@@ -94,6 +96,7 @@ impl MyList {
                 ("/", "search"),
                 ("f", "filter"),
                 ("l k n", "set status"),
+                ("y", "copy"),
             ]
         }
     }
@@ -142,6 +145,11 @@ impl MyList {
         Ok(None)
     }
 
+    /// The entry under the cursor, if the list shows one.
+    pub fn selected(&self) -> Option<&Entry> {
+        self.rows.get(self.sel).map(|(e, _)| e)
+    }
+
     fn step(&mut self, d: isize) {
         let last = self.rows.len().saturating_sub(1) as isize;
         self.sel = (self.sel as isize).saturating_add(d).clamp(0, last) as usize;
@@ -150,7 +158,7 @@ impl MyList {
     /// Draws rows 2 to 21. Returns the cursor position while typing.
     pub fn draw(&mut self, buf: &mut Buffer, area: Rect, dict: &Dict, filter: &Filter) -> Result<Option<(u16, u16)>> {
         self.refresh(dict, filter)?;
-        let cursor = widgets::search_line(buf, area, &self.input, self.editing, &filter.describe());
+        let cursor = widgets::search_line(buf, area, &self.input, self.editing, &filter.any_status().describe());
         let statuses = match self.shown {
             [true, true] => "learning and known",
             [true, false] => "learning",

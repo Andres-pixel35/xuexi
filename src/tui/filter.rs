@@ -18,6 +18,7 @@ const KEY_LEVELS: &str = "filter_levels";
 const KEY_KINDS: &str = "filter_kinds";
 const KEY_SHOWN: &str = "mylist_statuses";
 const KEY_OUTSIDE: &str = "filter_outside_hsk";
+const KEY_STATUSES: &str = "filter_statuses";
 
 /// The filter as last applied; the default when nothing was saved.
 pub fn load(dict: &Dict) -> Filter {
@@ -32,6 +33,9 @@ pub fn load(dict: &Dict) -> Filter {
     if let Some(kinds) = progress::setting(dict, KEY_KINDS) {
         f.chars = kinds.contains('c');
         f.words = kinds.contains('w');
+    }
+    if let Some(s) = progress::setting(dict, KEY_STATUSES) {
+        f.statuses = [s.contains('n'), s.contains('l'), s.contains('k')];
     }
     f
 }
@@ -49,6 +53,12 @@ pub fn save(dict: &Dict, f: &Filter, shown: Option<Shown>) -> Result<()> {
     let kinds = format!("{}{}", if f.chars { "c" } else { "" }, if f.words { "w" } else { "" });
     progress::set_setting(dict, KEY_KINDS, &kinds)?;
     progress::set_setting(dict, KEY_OUTSIDE, if f.outside_hsk { "on" } else { "off" })?;
+    let statuses: String = "nlk"
+        .chars()
+        .zip(f.statuses)
+        .filter_map(|(c, on)| on.then_some(c))
+        .collect();
+    progress::set_setting(dict, KEY_STATUSES, &statuses)?;
     if let Some([l, k]) = shown {
         let s = format!("{}{}", if l { "l" } else { "" }, if k { "k" } else { "" });
         progress::set_setting(dict, KEY_SHOWN, &s)?;
@@ -63,13 +73,12 @@ pub enum Outcome {
     Apply(Filter, Option<Shown>),
 }
 
-/// Rows the cursor can be on: levels 1 to 7, characters, words, outside HSK, then
-/// learning and known on My list.
+/// Rows the cursor can be on: levels 1 to 7, characters, words, outside HSK, then the
+/// statuses: new, learning and known, or on My list its own learning and known.
 const CHARS: usize = 7;
 const WORDS: usize = 8;
 const OUTSIDE: usize = 9;
-const LEARNING: usize = 10;
-const KNOWN: usize = 11;
+const STATUS: usize = 10;
 
 pub struct FilterScreen {
     draft: Filter,
@@ -93,21 +102,42 @@ impl FilterScreen {
         Ok(s)
     }
 
+    /// The draft as the list it was opened from applies it: My list has its own statuses.
+    fn applied(&self) -> Filter {
+        match self.shown {
+            Some(_) => self.draft.any_status(),
+            None => self.draft.clone(),
+        }
+    }
+
     fn recount(&mut self, dict: &Dict, levels_too: bool) -> Result<()> {
+        let applied = self.applied();
         if levels_too {
             for level in 1..=7u8 {
                 let one = Filter {
                     levels: [level].into(),
-                    ..self.draft.clone()
+                    ..applied.clone()
                 };
                 self.counts[level as usize - 1] = entry::count(dict, &one)?;
             }
         }
         self.matching = match self.shown {
-            Some(shown) => progress::my_list(dict, &self.draft, &mylist::wanted(shown))?.len(),
-            None => entry::count(dict, &self.draft)?,
+            Some(shown) => progress::my_list(dict, &applied, &mylist::wanted(shown))?.len(),
+            None => entry::count(dict, &applied)?,
         };
         Ok(())
+    }
+
+    /// The status rows: (cursor row, ticked, name).
+    fn status_options(&self) -> Vec<(usize, bool, &'static str)> {
+        match self.shown {
+            Some(shown) => vec![(STATUS, shown[0], "learning"), (STATUS + 1, shown[1], "known")],
+            None => vec![
+                (STATUS, self.draft.statuses[0], "new"),
+                (STATUS + 1, self.draft.statuses[1], "learning"),
+                (STATUS + 2, self.draft.statuses[2], "known"),
+            ],
+        }
     }
 
     pub fn keys(&self) -> Vec<(&'static str, &'static str)> {
@@ -121,7 +151,7 @@ impl FilterScreen {
     }
 
     pub fn handle(&mut self, dict: &Dict, key: KeyEvent) -> Result<Outcome> {
-        let rows = if self.shown.is_some() { KNOWN + 1 } else { OUTSIDE + 1 };
+        let rows = STATUS + self.status_options().len();
         match key.code {
             KeyCode::Esc => return Ok(Outcome::Cancel),
             KeyCode::Enter => {
@@ -157,14 +187,14 @@ impl FilterScreen {
             CHARS => self.draft.chars = !self.draft.chars,
             WORDS => self.draft.words = !self.draft.words,
             OUTSIDE => self.draft.outside_hsk = !self.draft.outside_hsk,
-            LEARNING | KNOWN => {
-                if let Some(shown) = &mut self.shown {
-                    shown[self.cursor - LEARNING] = !shown[self.cursor - LEARNING];
-                }
-            }
-            _ => {}
+            i => match &mut self.shown {
+                Some(shown) => shown[i - STATUS] = !shown[i - STATUS],
+                None => self.draft.statuses[i - STATUS] = !self.draft.statuses[i - STATUS],
+            },
         }
-        self.recount(dict, matches!(self.cursor, CHARS | WORDS | OUTSIDE))
+        // The level counts follow the kinds and, outside My list, the statuses.
+        let levels_too = self.cursor >= CHARS && (self.cursor <= OUTSIDE || self.shown.is_none());
+        self.recount(dict, levels_too)
     }
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect) {
@@ -210,12 +240,9 @@ impl FilterScreen {
             (OUTSIDE, self.draft.outside_hsk, "outside HSK"),
         ];
         self.draw_options(buf, area, y, &options);
-        if let Some(shown) = self.shown {
-            y += 1;
-            text(buf, area, 3, y, "Status", theme::dim());
-            let options = vec![(LEARNING, shown[0], "learning"), (KNOWN, shown[1], "known")];
-            self.draw_options(buf, area, y, &options);
-        }
+        y += 1;
+        text(buf, area, 3, y, "Status", theme::dim());
+        self.draw_options(buf, area, y, &self.status_options());
         let n = thousands(self.matching);
         let what = if self.matching == 1 {
             "entry matches"
@@ -223,10 +250,15 @@ impl FilterScreen {
             "entries match"
         };
         text(buf, area, 3, y + 2, &format!("{n} {what}."), theme::fg());
+        let last = if self.shown.is_some() {
+            "The filter stays on until you change it, and is shown on every list."
+        } else {
+            "Search uses these statuses, My list its own. The filter stays until changed."
+        };
         let notes = [
             "With no level ticked you see every level. Outside HSK adds the entries with no",
             "level (names, places, rare words); h switches it from any list.",
-            "The filter stays on until you change it, and is shown on every list.",
+            last,
         ];
         for (i, note) in notes.iter().enumerate() {
             text(buf, area, 3, y + 4 + i as u16, note, theme::dim());

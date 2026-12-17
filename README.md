@@ -70,12 +70,14 @@ The full-screen app needs a window of at least 80×24. Press `?` inside it for e
 
 | Key | Action |
 | --- | --- |
-| Type | Search starts with its box ready: 汉字, pinyin or English |
-| Esc, then `1` to `5` | Search, My list, Review, Progress, Data |
+| `/` | Type in the search box: 汉字, pinyin or English |
+| `1` to `5` | Search, My list, Review, Progress, Data (Esc first when in a box) |
 | Enter, Esc | Open, go back |
 | `h` | Show or hide the entries outside HSK |
 | `gg`, `G`, Ctrl-D, Ctrl-U | Top, bottom, half a page down, up |
 | `l` `k` `n` | Mark learning, known, new |
+| `y` | Copy the selected character, word or phrase |
+| `f` | Filter by HSK level, characters or words, and status |
 | `a`, Tab | Play the stroke order; next character of a word |
 | Left, Right | Meanings, words, example sentences |
 | `t` (in `?`) | Change the theme: dark, light, or your terminal's colours |
