@@ -28,6 +28,10 @@ CI (`.github/workflows/ci.yml`) also runs tests in Arch, Ubuntu and Fedora conta
 
 **Entries.** An entry is keyed by (simplified, reading); the reading identity form is CC-CEDICT's, lower-cased, `u:` as `v` (`ai4 ren5`). Lookups by hanzi order by entry id, and ids follow the default ranking (HSK level, word length, HSK's own reading, real meaning before "variant of…", then `pinyin::sort_key`). That is why 绿 gives lǜ first. Do not reorder ids casually; many outputs depend on it. Data sources: character meanings from hanzidict, word meanings from CC-CEDICT, HSK levels from ofou/hsk (level 7 means 7–9; HSK words match CC-CEDICT readings by letters, not tones, because HSK writes spoken tone changes).
 
+**Filter.** `entry::Filter` holds the HSK levels, kinds, outside-HSK switch and statuses, saved as settings by `tui/filter.rs`. `Filter::sql_on` is the one SQL test for all of it; statuses live in `user.db`, so it finds the few recorded entries through `items` and treats every other entry as new. `Filter::allows` checks only levels and kinds (pinyin search adds `allows_status`). My list keeps its own statuses and uses `Filter::any_status`.
+
+**Clipboard (`tui/clipboard.rs`).** `y` copies with wl-copy, xclip or xsel when the session has a display for them, else with OSC 52; no clipboard crate.
+
 **Progress.** `progress.rs` stores a status record plus review history per item; FSRS card state is always derived from them (`derive`), never stored on its own, so `exchange.rs` import/export (CSV folder or JSON) round-trips. Import previews first, runs in one transaction, sanitises text through `text::printable`, rejects rows for unknown entries or dated more than a day ahead, and takes a row's char/word kind from the dictionary, not the file.
 
 **Search (`search.rs`, `pinyin.rs`).** One box for Chinese, pinyin and English; results are groups of entry ids. Pinyin ranks HSK entries first (exact reading, then prefix, by level and length); Chinese and English rank exact match, then HSK level, then shorter word. Typed/pasted text is cleaned by `text.rs` (NFKC, invisible chars, punctuation).
@@ -35,7 +39,7 @@ CI (`.github/workflows/ci.yml`) also runs tests in Arch, Ubuntu and Fedora conta
 **Strokes (`strokes.rs`, `cli.rs`, `tui/player.rs`).** Make Me a Hanzi paths are rasterised to 64×48 pixels (32×16 sextant cells), each pixel placed along the stroke's median so strokes reveal along their centre line. The data has no punctuation, so `strokes::mark` draws common marks from shapes defined in that file. `xuexi strokes` redraws a 22-line live region in place, one row of characters at a time.
 
 **TUI (`src/tui/`).** Screens are drawn at absolute rows of an 80×24 grid (`widgets.rs`); extra width and height go to lists. `mod.rs` owns the event loop, tabs, overlays and global keys (`gg`/`G` = Home/End, Ctrl-D/U half page, `h` toggles `Filter::outside_hsk`). Two input rules are easy to break:
-- The Search box has focus on start, so letters search and Esc releases the one-letter keys. While a box has focus its hint sits on the rule above it, because the input method draws composed text over the box and the app sees nothing until it is committed.
+- No box has focus on start: `/` gives the Search box focus and Esc releases the one-letter keys (typing or pasting 汉字 outside a box also opens Search with it). Review never starts a session on arrival; Enter does. While a box has focus its hint sits on the rule above it, because the input method draws composed text over the box and the app sees nothing until it is committed.
 - `ime.rs` switches fcitx5/ibus off outside text boxes; Review keeps it off entirely, since answers are letters.
 
 Themes live in `theme.rs` (`dark`/`light` paint their own background with fixed 256-colour indices; `terminal` uses the terminal's palette and DIM), saved as the `theme` setting. CLI colour is only on a terminal without `NO_COLOR`.

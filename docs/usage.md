@@ -4,6 +4,7 @@
 
 - [The full-screen app](#the-full-screen-app)
 - [Review](#review)
+- [Copying](#copying)
 - [Typing Chinese](#typing-chinese)
 - [Themes](#themes)
 - [Commands](#commands)
@@ -22,12 +23,13 @@ Run `xuexi`. It needs a window of at least 80×24; a larger window shows longer 
 | `gg`, `G` | Go to the top, the bottom |
 | Ctrl-D, Ctrl-U | Move half a page down, up |
 | Enter | Open |
-| `f` or Ctrl-F | Filter by HSK level and by characters or words (Ctrl-F also works inside a text box) |
+| `y` | Copy the selected character, word or phrase to the clipboard ([how](#copying)) |
+| `f` or Ctrl-F | Filter by HSK level, by characters or words, and by status (Ctrl-F also works inside a text box) |
 | `h` | Show or hide the entries outside HSK (remembered) |
 | `l` `k` `n` | Mark learning, known, new (on an open entry or in My list) |
 | `q` | Quit (outside a text box); Ctrl-C quits from anywhere |
 
-Search starts with its box ready, so you can type right away: 汉字, pinyin or English. Esc leaves the box for the one-letter keys, and `/` goes back to it. `k` moves up in lists; on an open entry and in My list it means known.
+Press `/` to type in the search box: 汉字, pinyin or English. Esc leaves the box for the one-letter keys, and `/` goes back to it. `k` moves up in lists; on an open entry and in My list it means known.
 
 **On an open entry:**
 
@@ -44,10 +46,10 @@ While the strokes play: Space pauses, Left and Right step one stroke, `r` replay
 
 **Tabs:**
 
-- **Search** shows the whole dictionary until you type. One box takes 汉字, pinyin and English. The panel on the right shows the selected entry, with its characters drawn large when the window is tall enough.
+- **Search** shows the whole dictionary until you type. One box takes 汉字, pinyin and English. Each row shows its status (new, learning or known), and the filter can show only some statuses. The panel on the right shows the selected entry, with its characters drawn large when the window is tall enough.
 - Entries outside HSK (names of people and places, brands, rare words) are hidden until you press `h`. A search that only finds hidden entries lists them and says so.
-- **My list** has everything you marked learning or known.
-- **Review** asks the cards that are due.
+- **My list** has everything you marked learning or known. Its filter has its own learning and known ticks.
+- **Review** says how many cards are due; Enter starts the session.
 - **Progress** shows known and learning by HSK level; Enter lists that level.
 - **Data** exports and imports your progress. Its paths start with `~/` or `/`, so a file never lands in whatever folder the app was started from.
 
@@ -55,9 +57,15 @@ While the strokes play: Space pauses, Left and Right step one stroke, `r` replay
 
 Every entry starts as new. `l` makes it a card that is due now.
 
-In Review you see the Chinese and type the pinyin with tone numbers. Spaces are optional, `v` stands for ü, and the neutral tone may be `5` or nothing. A single character accepts any of its readings; a word needs its own. Tab shows a hint.
+Review shows how many cards are due and waits: press Enter to start. You see the Chinese and type the pinyin with tone numbers. Spaces are optional, `v` stands for ü, and the neutral tone may be `5` or nothing. A single character accepts any of its readings; a word needs its own. Tab shows a hint.
 
 A right answer shows the meaning and asks you to rate it from 1 (Again) to 4 (Easy). A wrong one counts as Again, and `t` takes it back if you only mistyped. A card becomes known once it would stay remembered for about 21 days. Scheduling uses [FSRS](https://github.com/open-spaced-repetition/fsrs-rs).
+
+## Copying
+
+`y` copies the selected entry's characters: the selected row in Search and My list, or the open entry. On an open entry's word list it copies the selected word.
+
+The app copies with `wl-copy` (from wl-clipboard) on Wayland, or `xclip` or `xsel` on X11, when one is installed. Otherwise it asks the terminal to copy, with the OSC 52 escape sequence, which also works over SSH. Most terminals accept it, including kitty, foot, Alacritty, WezTerm, Ghostty and Konsole; GNOME Terminal and other VTE-based terminals ignore it, and tmux passes it on only with `set -g set-clipboard on`. The footer says which way was used.
 
 ## Typing Chinese
 

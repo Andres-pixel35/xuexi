@@ -274,10 +274,19 @@ impl Detail {
         } else if self.tab == Tab::Meanings && !self.details.more_senses.is_empty() {
             keys.push(("+", if self.more { "fewer" } else { "more" }));
         } else {
-            keys.push(("Up/Down", "scroll"));
+            keys.push(("↑↓", "scroll"));
         }
+        keys.push(("y", "copy"));
         keys.push(("Esc", "back"));
         keys
+    }
+
+    /// What `y` copies: the selected word on the Words tab, else this entry.
+    pub fn copy_text(&self) -> &str {
+        match self.words.as_ref().and_then(|w| w.get(self.word_sel)) {
+            Some(word) if self.tab == Tab::Words => &word.simp,
+            _ => &self.entry.simp,
+        }
     }
 
     pub fn handle(&mut self, dict: &Dict, key: KeyEvent, now: i64) -> Result<Outcome> {

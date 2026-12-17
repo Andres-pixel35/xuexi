@@ -34,7 +34,7 @@ enum Stage {
         choice: u8,
     },
     Wrong(Wrong),
-    /// No session: nothing was due, or the session ended.
+    /// No session: before one starts (Enter starts it), or after it ended.
     Done,
 }
 
@@ -50,6 +50,8 @@ pub struct ReviewTab {
     drawings: Vec<strokes::Drawing>,
     right: usize,
     wrong: usize,
+    /// Cards due, counted on arrival, after a session and on each key between sessions.
+    due: usize,
 }
 
 /// What a key asks the app to do.
@@ -70,14 +72,24 @@ impl ReviewTab {
             drawings: Vec::new(),
             right: 0,
             wrong: 0,
+            due: 0,
         }
     }
 
-    /// Starts a session with the due cards, unless one is running.
+    /// On arrival: a running session goes on; otherwise the cards due are counted and wait
+    /// for Enter, so that opening the tab never starts a session.
     pub fn enter(&mut self, dict: &Dict) -> Result<()> {
         if !matches!(self.stage, Stage::Done) {
             return Ok(());
         }
+        self.right = 0;
+        self.wrong = 0;
+        self.due = progress::due(dict, crate::time::now())?.len();
+        Ok(())
+    }
+
+    /// Starts a session with the cards due now.
+    fn start(&mut self, dict: &Dict) -> Result<()> {
         self.queue = progress::due(dict, crate::time::now())?;
         self.pos = 0;
         self.right = 0;
@@ -115,6 +127,7 @@ impl ReviewTab {
             self.ask(dict)
         } else {
             self.stage = Stage::Done;
+            self.due = progress::due(dict, crate::time::now())?.len();
             Ok(())
         }
     }
@@ -145,6 +158,7 @@ impl ReviewTab {
                 ("t", "I mistyped, ask again"),
                 ("o", "open entry"),
             ],
+            Stage::Done if self.due > 0 => vec![("Enter", "start review"), ("1", "search"), ("q", "quit")],
             Stage::Done => vec![("1", "search"), ("q", "quit")],
         }
     }
@@ -154,7 +168,10 @@ impl ReviewTab {
             Stage::Asking => match key.code {
                 KeyCode::Enter => self.check(dict)?,
                 KeyCode::Tab => self.hint = !self.hint,
-                KeyCode::Esc => self.stage = Stage::Done,
+                KeyCode::Esc => {
+                    self.stage = Stage::Done;
+                    self.due = progress::due(dict, crate::time::now())?.len();
+                }
                 _ => {
                     self.input.handle(key);
                 }
@@ -196,7 +213,13 @@ impl ReviewTab {
                 KeyCode::Char('o') => return Ok(Action::Open(self.queue[self.pos].clone())),
                 _ => {}
             },
-            Stage::Done => {}
+            Stage::Done => {
+                if key.code == KeyCode::Enter {
+                    self.start(dict)?;
+                } else {
+                    self.due = progress::due(dict, crate::time::now())?.len();
+                }
+            }
         }
         Ok(Action::None)
     }
@@ -371,6 +394,35 @@ impl ReviewTab {
 
     fn draw_done(&self, buf: &mut Buffer, area: Rect, dict: &Dict) -> Result<()> {
         let reviewed = self.right + self.wrong;
+        let cards = |n: usize| {
+            if n == 1 {
+                "1 card".to_string()
+            } else {
+                format!("{n} cards")
+            }
+        };
+        if reviewed == 0 && self.due > 0 {
+            text(
+                buf,
+                area,
+                3,
+                6,
+                &format!("{} due for review.", cards(self.due)),
+                theme::fg(),
+            );
+            pieces(
+                buf,
+                area,
+                3,
+                8,
+                &[
+                    ("Press ", theme::dim()),
+                    ("Enter", theme::accent_bold()),
+                    (" to start.", theme::dim()),
+                ],
+            );
+            return Ok(());
+        }
         if reviewed == 0 {
             text(buf, area, 3, 6, "Nothing to review right now.", theme::fg());
             text(
@@ -400,9 +452,8 @@ impl ReviewTab {
             );
         }
         let now = crate::time::now();
-        let still_due = progress::due(dict, now)?.len();
-        let line = if still_due > 0 {
-            format!("{still_due} still due. Press 3 again to start a new session.")
+        let line = if self.due > 0 {
+            format!("{} still due. Press Enter to start a new session.", self.due)
         } else if let Some(t) = progress::next_due(dict, now)? {
             format!("The next card is due {}.", when(t - now))
         } else {

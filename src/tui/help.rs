@@ -8,7 +8,7 @@ use super::widgets::{pieces, text};
 use crate::brand;
 
 const KEYS: [(&str, &str); 14] = [
-    ("/", "type in the search box (Search starts with it ready)"),
+    ("/", "type in the search box"),
     ("Esc", "leave a text box for the keys below, or go back"),
     ("1 2 3 4 5", "Search, My list, Review, Progress, Data"),
     (
@@ -17,7 +17,7 @@ const KEYS: [(&str, &str); 14] = [
     ),
     ("gg  G", "top, bottom"),
     ("Ctrl-D  Ctrl-U", "half a page down, up"),
-    ("Enter", "open"),
+    ("Enter  y", "open (starts a review too); copy to the clipboard"),
     ("l  k  n", "mark learning, known, new (on an open entry or in My list)"),
     ("a", "play stroke order"),
     ("m  w  e", "meanings, words, example sentences"),

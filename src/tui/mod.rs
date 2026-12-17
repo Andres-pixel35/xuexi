@@ -1,6 +1,7 @@
 //! The full-screen app. Every screen is drawn on an 80×24 grid; extra
 //! width and height go to lists.
 
+mod clipboard;
 mod data_tab;
 mod detail;
 mod filter;
@@ -74,6 +75,8 @@ struct App {
     quit: bool,
     /// `g` was pressed outside a text box; a second `g` goes to the top.
     pending_g: bool,
+    /// A line shown in place of the footer keys until the next key, such as what `y` copied.
+    notice: Option<String>,
 }
 
 /// Runs the app until the user quits. The terminal is restored on every
@@ -112,6 +115,7 @@ impl App {
             too_small: false,
             quit: false,
             pending_g: false,
+            notice: None,
         })
     }
 
@@ -226,6 +230,11 @@ impl App {
                 }
             }
         }
+        if let Some(notice) = &self.notice {
+            let row = Rect::new(area.left(), area.bottom() - 1, area.width, 1);
+            buf.set_string(row.x, row.y, " ".repeat(row.width as usize), theme::base());
+            widgets::text(buf, row, 1, row.y, notice, theme::accent());
+        }
         if let Some(pos) = cursor {
             f.set_cursor_position(pos);
         }
@@ -233,6 +242,7 @@ impl App {
     }
 
     fn key(&mut self, k: KeyEvent) -> Result<()> {
+        self.notice = None;
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && k.code == KeyCode::Char('c') {
             self.quit = true;
@@ -268,6 +278,7 @@ impl App {
                             self.mylist.shown = shown;
                         }
                         self.mylist.dirty = true;
+                        self.search.dirty = true;
                         self.overlay = None;
                     }
                 }
@@ -285,6 +296,7 @@ impl App {
         match k.code {
             KeyCode::Char('q') if plain => self.quit = true,
             KeyCode::Char('?') if plain => self.overlay = Some(Overlay::Help),
+            KeyCode::Char('y') if plain => self.copy()?,
             KeyCode::Char('f') if plain => return self.open_filter(),
             KeyCode::Char('h') if plain => {
                 self.filter.outside_hsk = !self.filter.outside_hsk;
@@ -304,8 +316,7 @@ impl App {
                 self.stack.clear();
                 self.tab = c as usize - '1' as usize;
                 self.mylist.dirty = true;
-                // Search is for typing: its box is ready on arrival.
-                self.search.editing = self.tab == SEARCH;
+                self.search.dirty = true;
                 if self.tab == REVIEW {
                     self.review.enter(&self.dict)?;
                 }
@@ -321,6 +332,7 @@ impl App {
         if let Some(d) = self.stack.last_mut() {
             let outcome = d.handle(&self.dict, k, crate::time::now())?;
             self.mylist.dirty = true;
+            self.search.dirty = true;
             match outcome {
                 Outcome::Back => {
                     self.stack.pop();
@@ -345,6 +357,7 @@ impl App {
                         chars: !words,
                         words,
                         outside_hsk: self.filter.outside_hsk,
+                        statuses: self.filter.statuses,
                     };
                     filter::save(&self.dict, &self.filter, None)?;
                     self.tab = SEARCH;
@@ -357,11 +370,28 @@ impl App {
             _ => {
                 self.data.key(&self.dict, k);
                 self.mylist.dirty = true;
+                self.search.dirty = true;
                 None
             }
         };
         if let Some(e) = opened {
             self.open(e)?;
+        }
+        Ok(())
+    }
+
+    /// `y`: copies the open entry (or the word selected in it) or the list's selected entry.
+    fn copy(&mut self) -> Result<()> {
+        let text = match self.stack.last() {
+            Some(d) => Some(d.copy_text().to_string()),
+            None => match self.tab {
+                SEARCH => self.search.selected(&self.dict, &self.filter)?.map(|e| e.simp),
+                MY_LIST => self.mylist.selected().map(|e| e.simp.clone()),
+                _ => None,
+            },
+        };
+        if let Some(text) = text {
+            self.notice = Some(clipboard::copy(&text));
         }
         Ok(())
     }
@@ -519,10 +549,15 @@ mod tests {
         assert!(app.quit);
     }
 
-    /// Search starts with its box ready, so letters search; Esc gives the keys back.
+    /// Search starts with its box released, so letters are keys; `/` gives it focus, Esc
+    /// gives the keys back.
     #[test]
     fn typing_searches_and_jump_keys_move() {
         let mut app = App::new(crate::testutil::dict()).unwrap();
+        assert!(screen(&mut app, 80, 24).contains("Search  press / to type"));
+        press(&mut app, KeyCode::Char('j'));
+        assert!(app.search.input.is_empty(), "j moves, it does not type");
+        press(&mut app, KeyCode::Char('/'));
         // The hint is on the rule above the empty box, not in it, where composed text would cover it.
         let s = screen(&mut app, 80, 24);
         let lines: Vec<&str> = s.lines().collect();
@@ -662,6 +697,13 @@ mod tests {
         press(&mut app, KeyCode::Char('1'));
         press(&mut app, KeyCode::Esc);
         press(&mut app, KeyCode::Char('3'));
+        // Arriving only counts the cards; Enter starts.
+        let s = screen(&mut app, 80, 24);
+        assert!(
+            s.contains("1 card due for review.") && s.contains("Enter start review"),
+            "{s}"
+        );
+        press(&mut app, KeyCode::Enter);
         assert!(screen(&mut app, 80, 24).contains("Card 1 of 1"));
         for c in "ai2".chars() {
             press(&mut app, KeyCode::Char(c));
@@ -688,5 +730,45 @@ mod tests {
             .map(|r| r.unwrap())
             .collect();
         assert_eq!(ratings, [3], "the mistyped answer was taken back");
+    }
+
+    /// Search shows each entry's status, filters by status, and `y` copies the selected entry.
+    #[test]
+    fn statuses_in_search_and_copy() {
+        let mut app = App::new(crate::testutil::dict()).unwrap();
+        let ai = crate::entry::by_hanzi(&app.dict, "爱").unwrap().remove(0);
+        crate::progress::set_status(&app.dict, &ai, crate::progress::Status::Learning, 0).unwrap();
+        let s = screen(&mut app, 100, 30);
+        assert!(
+            s.contains("Status") && s.contains("learning") && s.contains("new"),
+            "{s}"
+        );
+        // Only learning: the full list is 爱 alone.
+        app.filter.statuses = [false, true, false];
+        let s = screen(&mut app, 100, 30);
+        assert!(
+            s.contains("1 to 1 of 1") && s.contains("HSK: all levels · learning"),
+            "{s}"
+        );
+        press(&mut app, KeyCode::Char('y'));
+        let s = screen(&mut app, 100, 30);
+        assert!(s.contains(" Copied 爱") && s.contains("to the clipboard."), "{s}");
+        // Marking it new from its entry takes it off the list.
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('n'));
+        press(&mut app, KeyCode::Esc);
+        assert!(screen(&mut app, 100, 30).contains("Nothing matches the filter."));
+        // A search whose matches all have another status says so.
+        press(&mut app, KeyCode::Char('/'));
+        for c in "love".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        let s = screen(&mut app, 100, 30);
+        assert!(s.contains("No match in HSK that is learning."), "{s}");
+        // The filter screen opened from Search ticks the statuses.
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('f'));
+        let s = screen(&mut app, 100, 30);
+        assert!(s.contains("Status   [ ] new   [x] learning   [ ] known"), "{s}");
     }
 }

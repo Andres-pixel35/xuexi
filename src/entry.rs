@@ -6,6 +6,9 @@ use rusqlite::{Row as SqlRow, params};
 
 use crate::dict::Dict;
 use crate::error::Result;
+use crate::progress::Status;
+
+const STATUSES: [Status; 3] = [Status::New, Status::Learning, Status::Known];
 
 /// One character or word with one reading: what lists show.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +74,8 @@ pub struct Filter {
     pub words: bool,
     /// Entries with no HSK level show (only when no level is ticked).
     pub outside_hsk: bool,
+    /// The statuses that show: new, learning, known. An entry with no progress record is new.
+    pub statuses: [bool; 3],
 }
 
 impl Default for Filter {
@@ -80,13 +85,15 @@ impl Default for Filter {
             chars: true,
             words: true,
             outside_hsk: true,
+            statuses: [true; 3],
         }
     }
 }
 
 impl Filter {
     /// A one-character entry matches if the character or the word of the same
-    /// spelling is in a ticked level.
+    /// spelling is in a ticked level. Statuses are not checked here: they are in `user.db`,
+    /// so `sql_on` tests them and `allows_status` takes a status read from there.
     pub fn allows(&self, e: &Entry) -> bool {
         let kind_ok = if e.is_char { self.chars } else { self.words };
         let level_ok = (self.levels.is_empty() && (self.outside_hsk || e.hsk.is_some()))
@@ -95,8 +102,25 @@ impl Filter {
         kind_ok && level_ok
     }
 
-    /// The same test as SQL, on columns `kind`, `hsk_char` and `hsk_word`
-    /// of the table that `prefix` names (such as `m.`).
+    pub fn allows_status(&self, status: Status) -> bool {
+        self.statuses[status as usize]
+    }
+
+    /// True when some status is left out.
+    pub fn by_status(&self) -> bool {
+        self.statuses != [true; 3]
+    }
+
+    /// The same filter, whatever the status. My list keeps its own statuses.
+    pub fn any_status(&self) -> Filter {
+        Filter {
+            statuses: [true; 3],
+            ..self.clone()
+        }
+    }
+
+    /// The same test as SQL, on columns `id`, `kind`, `hsk_char` and `hsk_word`
+    /// of the table that `prefix` names (such as `m.`), statuses included.
     pub fn sql_on(&self, prefix: &str) -> String {
         let mut parts = Vec::new();
         match (self.chars, self.words) {
@@ -115,6 +139,9 @@ impl Filter {
                 "({prefix}hsk_char IS NOT NULL OR {prefix}hsk_word IS NOT NULL)"
             ));
         }
+        if self.by_status() {
+            parts.push(self.status_sql(prefix));
+        }
         if parts.is_empty() {
             "1".into()
         } else {
@@ -122,8 +149,45 @@ impl Filter {
         }
     }
 
+    /// The status test on `{prefix}id`. The few entries with a progress record are found
+    /// once, through `items`; every other entry is new.
+    fn status_sql(&self, prefix: &str) -> String {
+        let pick = |shown: bool| {
+            STATUSES
+                .iter()
+                .filter(|s| self.allows_status(**s) == shown)
+                .map(|s| format!("'{}'", s.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        // CROSS JOIN keeps SQLite on the short `items` table, looking each one up by `simp`.
+        let ids = "SELECT e.id FROM items i CROSS JOIN entries e ON e.simp = i.hanzi AND e.pinyin = i.pinyin";
+        if self.allows_status(Status::New) {
+            // Every entry but those recorded with a status that is left out.
+            format!("{prefix}id NOT IN ({ids} WHERE i.status IN ({}))", pick(false))
+        } else if self.statuses == [false; 3] {
+            "0".into()
+        } else {
+            format!("{prefix}id IN ({ids} WHERE i.status IN ({}))", pick(true))
+        }
+    }
+
+    /// `new`, `learning and known` (with `joiner` " and "): the statuses that show.
+    pub fn describe_statuses(&self, joiner: &str) -> String {
+        let names: Vec<&str> = STATUSES
+            .iter()
+            .filter(|s| self.allows_status(**s))
+            .map(|s| s.as_str())
+            .collect();
+        match names.as_slice() {
+            [] => "no status".into(),
+            [one] => one.to_string(),
+            [rest @ .., last] => format!("{}{joiner}{last}", rest.join(", ")),
+        }
+    }
+
     /// `all levels`, `all + outside HSK`, `1, 3, 5`; with `· characters` or `· words` when only
-    /// one kind shows.
+    /// one kind shows, and the statuses when some are left out.
     pub fn describe(&self) -> String {
         let mut s = if self.levels.is_empty() && self.outside_hsk {
             "all + outside HSK".to_string()
@@ -140,6 +204,10 @@ impl Filter {
             (true, false) => s.push_str(" · characters"),
             (false, true) => s.push_str(" · words"),
             _ => {}
+        }
+        if self.by_status() {
+            s.push_str(" · ");
+            s.push_str(&self.describe_statuses(" and "));
         }
         s
     }
@@ -440,5 +508,45 @@ mod tests {
             .map(|e| e.simp)
             .collect();
         assert_eq!(words, ["爱", "爱好", "爱人", "可爱", "爱情"]);
+    }
+
+    /// The status filter in SQL (full list, count, Chinese and English search) and in Rust
+    /// (pinyin search) agrees with the statuses read one by one, for every mix of statuses.
+    #[test]
+    fn status_filter() {
+        use crate::progress::{Status, set_status, status_of};
+        let d = crate::testutil::dict();
+        let first = |h: &str| by_hanzi(&d, h).unwrap().remove(0);
+        set_status(&d, &first("爱"), Status::Learning, 0).unwrap();
+        set_status(&d, &first("爱情"), Status::Known, 0).unwrap();
+        // A record that went back to new is still new.
+        set_status(&d, &first("爱好"), Status::Learning, 0).unwrap();
+        set_status(&d, &first("爱好"), Status::New, 1).unwrap();
+        let all = list(&d, &Filter::default(), 0, usize::MAX).unwrap();
+        for mask in 0..8u8 {
+            let f = Filter {
+                statuses: [mask & 1 != 0, mask & 2 != 0, mask & 4 != 0],
+                ..Filter::default()
+            };
+            let want: Vec<&Entry> = all
+                .iter()
+                .filter(|e| f.allows_status(status_of(&d, e).unwrap()))
+                .collect();
+            let got = list(&d, &f, 0, usize::MAX).unwrap();
+            assert_eq!(got.iter().collect::<Vec<_>>(), want, "{:?}", f.statuses);
+            assert_eq!(count(&d, &f).unwrap(), want.len());
+            for q in ["爱", "ai", "love"] {
+                for g in crate::search::search(&d, q, &f).unwrap().groups {
+                    for id in &g.hits {
+                        let e = by_id(&d, *id).unwrap().unwrap();
+                        assert!(f.allows_status(status_of(&d, &e).unwrap()), "{q} {:?}", f.statuses);
+                    }
+                    for id in &g.hidden {
+                        let e = by_id(&d, *id).unwrap().unwrap();
+                        assert!(!f.allows_status(status_of(&d, &e).unwrap()), "{q} {:?}", f.statuses);
+                    }
+                }
+            }
+        }
     }
 }
