@@ -9,7 +9,7 @@ use ratatui::style::Style;
 use super::input::TextInput;
 use super::player::draw_cells;
 use super::theme;
-use super::widgets::{pieces, text};
+use super::widgets::{pieces, text, wrap};
 use crate::dict::Dict;
 use crate::entry::{self, Entry};
 use crate::error::Result;
@@ -354,21 +354,9 @@ impl ReviewTab {
                 (&e.display, theme::bold()),
             ],
         );
-        let room = area.right().saturating_sub(x + 8) as usize;
-        let mut y = 10;
-        for (pos, list) in meanings(dict, e)? {
-            let mut first = true;
-            for m in list {
-                for line in super::widgets::wrap(&m, room) {
-                    if y > 13 {
-                        break;
-                    }
-                    let head = if first { pad(&pos, 7) } else { " ".repeat(7) };
-                    first = false;
-                    text(buf, area, x, y, &format!("{head}{line}"), theme::fg());
-                    y += 1;
-                }
-            }
+        let room = area.right().saturating_sub(x + 1) as usize;
+        for (y, line) in (10..14).zip(meaning_lines(&meanings(dict, e)?, room)) {
+            text(buf, area, x, y, &line, theme::fg());
         }
         text(buf, area, x, 15, "Did you remember the meaning too?", theme::fg());
         text(
@@ -483,6 +471,30 @@ fn meanings(dict: &Dict, e: &Entry) -> Result<Vec<(String, Vec<String>)>> {
     Ok(vec![(d.word_type.unwrap_or_default(), d.defs)])
 }
 
+/// Lays the meanings out in `room` cells: the word type in a column on their left, or on
+/// lines of its own when it is too long for one (`noun, adjective, adverb`).
+fn meaning_lines(groups: &[(String, Vec<String>)], room: usize) -> Vec<String> {
+    // `auxiliary verb`, the longest single word type.
+    const LONGEST: usize = 14;
+    let widest = groups.iter().map(|(pos, _)| width(pos)).filter(|&w| w <= LONGEST).max();
+    let column = widest.unwrap_or(0).max(6) + 1;
+    let mut lines = Vec::new();
+    for (pos, list) in groups {
+        let mut head = pos.as_str();
+        if width(pos) >= column {
+            lines.extend(wrap(pos, room));
+            head = "";
+        }
+        for m in list {
+            for line in wrap(m, room.saturating_sub(column)) {
+                lines.push(format!("{}{line}", pad(head, column)));
+                head = "";
+            }
+        }
+    }
+    lines
+}
+
 /// Splits a wrong answer into syllables, marking the typed ones that differ
 /// and the answer's ones that were missed. When a typed syllable is another
 /// reading of that character, says so.
@@ -549,4 +561,34 @@ fn syllables(buf: &mut Buffer, area: Rect, x: u16, parts: &[(String, bool)], sty
         x = text(buf, area, x, 19, " ", theme::fg());
     }
     x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(groups: &[(&str, &str)], room: usize) -> Vec<String> {
+        let groups: Vec<_> = groups
+            .iter()
+            .map(|(pos, m)| (pos.to_string(), vec![m.to_string()]))
+            .collect();
+        meaning_lines(&groups, room)
+    }
+
+    #[test]
+    fn word_types_stay_apart_from_meanings() {
+        assert_eq!(
+            lines(&[("noun", "love"), ("verb", "to love")], 40),
+            ["noun   love", "verb   to love"]
+        );
+        assert_eq!(
+            lines(&[("adjective", "spicy; hot; biting"), ("verb", "to sting")], 22),
+            ["adjective spicy; hot;", "          biting", "verb      to sting"]
+        );
+        // Too long for the column, even for the whole line.
+        assert_eq!(
+            lines(&[("noun, adjective, adverb", "difficulty")], 18),
+            ["noun, adjective,", "adverb", "       difficulty"]
+        );
+    }
 }
