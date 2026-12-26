@@ -5,12 +5,12 @@
 # the PKGBUILD (and `makepkg -C` deletes ./src), which must not be the code.
 pkgname=xuexi
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Offline Chinese study tool for the terminal: dictionary, HSK lists, stroke order and spaced review'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Andres-pixel35/xuexi'
 license=('MIT')
-depends=('gcc-libs' 'glibc')
+depends=('glibc' 'libgcc')
 makedepends=('cargo')
 # makepkg's LTO compiles the bundled C code (SQLite, aws-lc) to GCC bitcode,
 # which the Rust linker cannot read ("undefined symbol: sqlite3_reset").
