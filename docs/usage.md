@@ -96,7 +96,7 @@ Every command prints plain text and works in pipes; `search --json` gives output
 | `xuexi strokes <hanzi> [--speed slow\|normal\|fast]` | Animates the stroke order in place (Ctrl-C, Esc or `q` stops). Each Chinese character is drawn, whether or not the text is a dictionary word; spaces and punctuation keep their place (punctuation is drawn as large as the characters), and as many characters share a row as the window fits. Quote text with spaces: `xuexi strokes '你好， 朋友'` |
 | `xuexi list [--hsk 1,3,5] [--status learning,known] [--type char\|word]` | Prints the sorted, filtered list. `--status new` is everything you have not marked |
 | `xuexi mark <hanzi> learning\|known\|new [--pinyin hao4]` | Sets a status |
-| `xuexi stats` | Counts by HSK level |
+| `xuexi stats` | Counts by HSK level. A one-character word such as 爱 counts as a character and as a word |
 | `xuexi export --format csv\|json -o <path>` | Exports progress and review history |
 | `xuexi import <path> [--dry-run]` | Imports, merging with what you have; rows for entries not in the dictionary, or dated more than a day in the future, are skipped and listed. `--dry-run` only shows what would change |
 

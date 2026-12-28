@@ -425,14 +425,18 @@ pub fn level_counts(dict: &Dict, words: bool) -> Result<Vec<LevelCount>> {
     Ok(rows)
 }
 
-/// (known, learning) for characters and for words. A character counts once, by its best reading,
-/// as in `level_counts`; a word counts per reading.
+/// (known, learning) for characters and for words, counted as `level_counts` does: a character
+/// once, by its best reading; a word per reading, and a one-character word of the HSK list is both.
 pub fn totals(dict: &Dict) -> Result<[(usize, usize); 2]> {
     let mut out = [(0, 0); 2];
     let mut stmt = dict.db.prepare_cached(
         "SELECT kind, best, count(*) FROM (
              SELECT kind, max(CASE status WHEN 'known' THEN 2 WHEN 'learning' THEN 1 ELSE 0 END) AS best
-             FROM items GROUP BY kind, hanzi, CASE kind WHEN 'word' THEN pinyin ELSE '' END)
+             FROM items WHERE kind = 'char' GROUP BY hanzi
+             UNION ALL
+             SELECT 'word', CASE i.status WHEN 'known' THEN 2 WHEN 'learning' THEN 1 ELSE 0 END
+             FROM items i LEFT JOIN entries e ON e.simp = i.hanzi AND e.pinyin = i.pinyin
+             WHERE i.kind = 'word' OR e.hsk_word IS NOT NULL)
          GROUP BY kind, best",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -553,15 +557,25 @@ mod tests {
         );
         let words = level_counts(&d, true).unwrap();
         assert_eq!(words.iter().find(|l| l.level == 3).unwrap().known, 1);
-        assert_eq!(totals(&d).unwrap(), [(1, 1), (1, 0)]);
-        // Both readings of 行 marked: still one character, counted by the better one.
-        for (reading, status) in by_hanzi(&d, "行")
+        // 爱 and 书 are one-character HSK words: each counts as a character and as a word.
+        assert_eq!(totals(&d).unwrap(), [(1, 1), (2, 1)]);
+        // Both readings of 行 marked: still one character, counted by the better one. Only háng is
+        // in the word list, so only it counts as a word.
+        for reading in by_hanzi(&d, "行").unwrap() {
+            let status = if reading.pinyin == "hang2" {
+                Status::Known
+            } else {
+                Status::Learning
+            };
+            set_status(&d, &reading, status, t0).unwrap();
+        }
+        assert_eq!(totals(&d).unwrap(), [(2, 1), (3, 1)]);
+        // With everything marked in HSK, the top line for words adds up to the table.
+        let in_table: usize = level_counts(&d, true)
             .unwrap()
             .iter()
-            .zip([Status::Learning, Status::Known])
-        {
-            set_status(&d, reading, status, t0).unwrap();
-        }
-        assert_eq!(totals(&d).unwrap(), [(2, 1), (1, 0)]);
+            .map(|l| l.known + l.learning)
+            .sum();
+        assert_eq!(in_table, 4);
     }
 }

@@ -837,7 +837,8 @@ mod tests {
             kinds,
             [("爱".to_string(), "char".to_string()), ("银行".into(), "word".into())]
         );
-        assert_eq!(progress::totals(&d).unwrap(), [(0, 1), (1, 0)]);
+        // 爱 is also an HSK word, so it counts in both.
+        assert_eq!(progress::totals(&d).unwrap(), [(0, 1), (1, 1)]);
     }
 
     #[test]
