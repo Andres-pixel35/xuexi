@@ -210,11 +210,8 @@ fn run(cli: Cli) -> Result<()> {
                     Status::parse(s).ok_or_else(|| err(format!("--status takes learning, known or new; got “{s}”")))?,
                 );
             }
-            // `new` is every entry not in the list, so it means the full list.
-            if statuses.contains(&Status::New) {
-                statuses.clear();
-            }
-            cli::list(&dict, &cli::ListArgs { filter, statuses })
+            filter.set_statuses(&statuses);
+            cli::list(&dict, &filter)
         }
         Some(Cmd::Mark { hanzi, status, pinyin }) => {
             let dict = Dict::open_default()?;

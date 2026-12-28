@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use rusqlite::OptionalExtension;
@@ -429,6 +430,15 @@ fn read_json(path: &Path, items: &mut Vec<Item>, reviews: &mut Vec<Rev>, rejecte
     Ok(())
 }
 
+/// Whether the file opens with `{`, which no CSV header here does: an export written to a name
+/// without `.json` is still read back.
+fn starts_like_json(path: &Path) -> bool {
+    let mut head = [0u8; 64];
+    fs::File::open(path)
+        .and_then(|mut f| f.read(&mut head))
+        .is_ok_and(|n| head[..n].trim_ascii_start().starts_with(b"{"))
+}
+
 /// Reads an export (a JSON file, one CSV file, or a folder with both CSV
 /// files) and works out what importing it would change.
 pub fn preview(dict: &Dict, path: &Path) -> Result<Preview> {
@@ -448,10 +458,12 @@ pub fn preview(dict: &Dict, path: &Path) -> Result<Preview> {
                 path.display()
             )));
         }
-    } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
-        read_json(path, &mut items, &mut reviews, &mut rejected)?;
     } else if path.is_file() {
-        read_csv(path, &mut items, &mut reviews, &mut rejected)?;
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) || starts_like_json(path) {
+            read_json(path, &mut items, &mut reviews, &mut rejected)?;
+        } else {
+            read_csv(path, &mut items, &mut reviews, &mut rejected)?;
+        }
     } else {
         return Err(err(format!("{} does not exist", path.display())));
     }
@@ -689,6 +701,16 @@ mod tests {
             );
             assert_eq!(again.items_matching, 3);
         }
+    }
+
+    #[test]
+    fn json_is_read_back_from_any_file_name() {
+        let a = crate::testutil::dict();
+        sample(&a);
+        let path = crate::testutil::temp_dir().join("backup");
+        export(&a, Format::Json, &path).unwrap();
+        let pre = preview(&crate::testutil::dict(), &path).unwrap();
+        assert_eq!((pre.reviews_to_add, pre.statuses_to_update), (5, 3));
     }
 
     #[test]

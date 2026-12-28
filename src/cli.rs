@@ -90,7 +90,7 @@ pub fn search(dict: &Dict, args: &SearchArgs) -> Result<()> {
         ));
     }
     if args.json {
-        return print_json(dict, &res, args.limit);
+        return print_json(dict, &res, args);
     }
     if res.groups.is_empty() {
         return print_no_match(&res.query);
@@ -112,7 +112,7 @@ pub fn search(dict: &Dict, args: &SearchArgs) -> Result<()> {
             say!("  No match in HSK {}.", args.filter.describe());
         } else {
             let shown = args.limit.unwrap_or(usize::MAX).min(g.hits.len());
-            let rows: Vec<(Entry, String)> = search::load(dict, &g.hits[..shown])?
+            let rows: Vec<(Entry, String)> = shown_entries(dict, &g.hits, args)?
                 .into_iter()
                 .map(|e| {
                     let tail = level_tail(&e);
@@ -183,7 +183,15 @@ fn entry_json(e: &Entry) -> serde_json::Value {
     })
 }
 
-fn print_json(dict: &Dict, res: &Results, limit: Option<usize>) -> Result<()> {
+/// The first hits, up to the limit, labelled as the filter matched them.
+fn shown_entries(dict: &Dict, hits: &[i64], args: &SearchArgs) -> Result<Vec<Entry>> {
+    let shown = args.limit.unwrap_or(usize::MAX).min(hits.len());
+    let mut entries = search::load(dict, &hits[..shown])?;
+    entries.iter_mut().for_each(|e| args.filter.relabel(e));
+    Ok(entries)
+}
+
+fn print_json(dict: &Dict, res: &Results, args: &SearchArgs) -> Result<()> {
     let mut groups = Vec::new();
     for g in &res.groups {
         {
@@ -193,13 +201,12 @@ fn print_json(dict: &Dict, res: &Results, limit: Option<usize>) -> Result<()> {
                 GroupKind::English => "english",
                 GroupKind::WordsInText => "words_in_text",
             };
-            let shown = limit.unwrap_or(usize::MAX).min(g.hits.len());
             groups.push(json!({
                 "kind": kind,
                 "label": g.label,
                 "total": g.hits.len(),
                 "hidden_by_filter": g.hidden.len(),
-                "results": search::load(dict, &g.hits[..shown])?.iter().map(entry_json).collect::<Vec<_>>(),
+                "results": shown_entries(dict, &g.hits, args)?.iter().map(entry_json).collect::<Vec<_>>(),
             }));
         }
     }
@@ -271,16 +278,10 @@ pub fn show(dict: &Dict, hanzi: &str, status: &dyn Fn(&Entry) -> String) -> Resu
     Ok(())
 }
 
-pub struct ListArgs {
-    pub filter: Filter,
-    /// Empty: every entry, whatever its status.
-    pub statuses: Vec<Status>,
-}
-
 /// `list`: the sorted, filtered list, with statuses.
-pub fn list(dict: &Dict, args: &ListArgs) -> Result<()> {
-    let rows: Vec<(Entry, String)> = if args.statuses.is_empty() {
-        let entries = entry::list(dict, &args.filter, 0, usize::MAX)?;
+pub fn list(dict: &Dict, filter: &Filter) -> Result<()> {
+    let rows: Vec<(Entry, String)> = if filter.allows_status(Status::New) {
+        let entries = entry::list(dict, filter, 0, usize::MAX)?;
         let statuses = progress::statuses(dict, &entries)?;
         entries
             .into_iter()
@@ -291,7 +292,12 @@ pub fn list(dict: &Dict, args: &ListArgs) -> Result<()> {
             })
             .collect()
     } else {
-        progress::my_list(dict, &args.filter, &args.statuses)?
+        // Without `new`, only the few recorded entries can show: start from those.
+        let shown: Vec<Status> = entry::STATUSES
+            .into_iter()
+            .filter(|s| filter.allows_status(*s))
+            .collect();
+        progress::my_list(dict, &filter.any_status(), &shown)?
             .into_iter()
             .map(|(e, s)| {
                 let tail = list_tail(&e, s);
