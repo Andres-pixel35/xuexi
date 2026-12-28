@@ -47,6 +47,7 @@ While the strokes play: Space pauses, Left and Right step one stroke, `r` replay
 **Tabs:**
 
 - **Search** shows the whole dictionary until you type. One box takes 汉字, pinyin and English. Each row shows its status (new, learning or known), and the filter can show only some statuses. The panel on the right shows the selected entry, with its characters drawn large when the window is tall enough.
+- A one-character entry can be in two lists, as a character and as a word. It shows the lower level, or, when you filter by level, the one that matched the filter. The commands do the same.
 - Entries outside HSK (names of people and places, brands, rare words) are hidden until you press `h`. A search that only finds hidden entries lists them and says so.
 - **My list** has everything you marked learning or known. Its filter has its own learning and known ticks.
 - **Review** says how many cards are due; Enter starts the session.
@@ -93,9 +94,9 @@ Every command prints plain text and works in pipes; `search --json` gives output
 | `xuexi search <text> [--hsk 1,3,5] [--limit N \| --all] [--json]` | Searches |
 | `xuexi show <hanzi>` | Prints one entry |
 | `xuexi strokes <hanzi> [--speed slow\|normal\|fast]` | Animates the stroke order in place (Ctrl-C, Esc or `q` stops). Each Chinese character is drawn, whether or not the text is a dictionary word; spaces and punctuation keep their place (punctuation is drawn as large as the characters), and as many characters share a row as the window fits. Quote text with spaces: `xuexi strokes '你好， 朋友'` |
-| `xuexi list [--hsk 1,3,5] [--status learning,known] [--type char\|word]` | Prints the sorted, filtered list |
+| `xuexi list [--hsk 1,3,5] [--status learning,known] [--type char\|word]` | Prints the sorted, filtered list. `--status new` is everything you have not marked |
 | `xuexi mark <hanzi> learning\|known\|new [--pinyin hao4]` | Sets a status |
-| `xuexi stats` | Counts by HSK level |
+| `xuexi stats` | Counts by HSK level. A one-character word such as 爱 counts as a character and as a word |
 | `xuexi export --format csv\|json -o <path>` | Exports progress and review history |
 | `xuexi import <path> [--dry-run]` | Imports, merging with what you have; rows for entries not in the dictionary, or dated more than a day in the future, are skipped and listed. `--dry-run` only shows what would change |
 
@@ -111,7 +112,7 @@ xuexi export --format json -o ~/backup/xuexi.json
 An export is always accepted as it is. To write your own file, use one of these:
 
 - **CSV:** a folder with `progress.csv`, `reviews.csv` or both, or a single `.csv` file. The first line is a header, and its column names (not their order) decide what the file is. A file with a `reviewed_at` column holds reviews. One with a `status` column holds progress. Extra columns are ignored.
-- **JSON:** a file ending in `.json`, with `format_version` set to `1` and the lists `items` and `reviews`. Either list may be left out.
+- **JSON:** a file ending in `.json` or starting with `{`, with `format_version` set to `1` and the lists `items` and `reviews`. Either list may be left out.
 
 ```json
 {

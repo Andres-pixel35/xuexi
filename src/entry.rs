@@ -8,7 +8,7 @@ use crate::dict::Dict;
 use crate::error::Result;
 use crate::progress::Status;
 
-const STATUSES: [Status; 3] = [Status::New, Status::Learning, Status::Known];
+pub const STATUSES: [Status; 3] = [Status::New, Status::Learning, Status::Known];
 
 /// One character or word with one reading: what lists show.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +24,8 @@ pub struct Entry {
     pub len: usize,
     pub hsk_char: Option<u8>,
     pub hsk_word: Option<u8>,
+    /// The level a row is labelled with: the lower of the two, or in a list filtered by level
+    /// the one that let the entry through (`Filter::relabel`).
     pub hsk: Option<u8>,
     pub gloss: String,
     pub sort_key: String,
@@ -102,8 +104,24 @@ impl Filter {
         kind_ok && level_ok
     }
 
+    /// Sets `hsk` to the lowest ticked level the entry is in, so a row filtered to 7-9 does not
+    /// read `HSK 5`. With no level ticked, or none matching, it stays as it is.
+    pub fn relabel(&self, e: &mut Entry) {
+        let ticked = [e.hsk_char, e.hsk_word]
+            .into_iter()
+            .flatten()
+            .filter(|l| self.levels.contains(l))
+            .min();
+        e.hsk = ticked.or(e.hsk);
+    }
+
     pub fn allows_status(&self, status: Status) -> bool {
         self.statuses[status as usize]
+    }
+
+    /// Shows only these statuses; none given shows every status.
+    pub fn set_statuses(&mut self, shown: &[Status]) {
+        self.statuses = STATUSES.map(|s| shown.is_empty() || shown.contains(&s));
     }
 
     /// True when some status is left out.
@@ -408,12 +426,13 @@ pub fn list(dict: &Dict, filter: &Filter, offset: usize, limit: usize) -> Result
         filter.sql_on("m.")
     );
     let mut stmt = dict.db.prepare_cached(&sql)?;
-    let rows = stmt
+    let mut rows = stmt
         .query_map(
             params![limit.min(i64::MAX as usize) as i64, offset as i64],
             Entry::from_row,
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.iter_mut().for_each(|e| filter.relabel(e));
     Ok(rows)
 }
 
@@ -426,6 +445,41 @@ pub fn count(dict: &Dict, filter: &Filter) -> Result<usize> {
 #[cfg(test)]
 mod list_tests {
     use super::*;
+
+    #[test]
+    fn a_status_filter_with_new_leaves_out_the_others() {
+        let d = crate::testutil::dict();
+        let ai = by_hanzi(&d, "爱").unwrap().remove(0);
+        crate::progress::set_status(&d, &ai, Status::Learning, 1).unwrap();
+        let mut f = Filter::default();
+        f.set_statuses(&[Status::New]);
+        let new = list(&d, &f, 0, usize::MAX).unwrap();
+        assert!(!new.is_empty() && new.iter().all(|e| e.id != ai.id));
+        f.set_statuses(&[Status::New, Status::Learning]);
+        assert!(list(&d, &f, 0, usize::MAX).unwrap().iter().any(|e| e.id == ai.id));
+        f.set_statuses(&[]);
+        assert!(!f.by_status());
+    }
+
+    #[test]
+    fn a_level_filter_labels_rows_with_the_level_that_matched() {
+        let d = crate::testutil::dict();
+        // 行 is level 3 as a character and 7-9 as the word háng.
+        let hang = |levels: &[u8]| {
+            let f = Filter {
+                levels: levels.iter().copied().collect(),
+                ..Filter::default()
+            };
+            let all = list(&d, &f, 0, usize::MAX).unwrap();
+            all.into_iter()
+                .find(|e| e.pinyin == "hang2" && e.simp == "行")
+                .unwrap()
+                .hsk
+        };
+        assert_eq!(hang(&[]), Some(3));
+        assert_eq!(hang(&[7]), Some(7));
+        assert_eq!(hang(&[3, 7]), Some(3));
+    }
 
     #[test]
     fn full_list_order_and_filter() {

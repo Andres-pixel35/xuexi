@@ -133,7 +133,8 @@ impl SearchTab {
             if g.kind == search::GroupKind::WordsInText {
                 rows.push(Row::Blank);
             }
-            let shown = search::load(dict, &g.hits[..g.hits.len().min(GROUP_SHOWN)])?;
+            let mut shown = search::load(dict, &g.hits[..g.hits.len().min(GROUP_SHOWN)])?;
+            shown.iter_mut().for_each(|e| filter.relabel(e));
             let statuses = progress::statuses(dict, &shown)?;
             rows.extend(shown.into_iter().map(|e| {
                 let status = statuses.get(&e.id).copied().unwrap_or(Status::New);

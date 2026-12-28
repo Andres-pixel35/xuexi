@@ -349,12 +349,13 @@ pub fn my_list(dict: &Dict, filter: &crate::entry::Filter, statuses: &[Status]) 
         filter.sql_on("m.")
     );
     let mut stmt = dict.db.prepare_cached(&sql)?;
-    let rows = stmt
+    let mut rows = stmt
         .query_map([], |r| {
             let status: String = r.get(12)?;
             Ok((Entry::from_row(r)?, Status::parse(&status).unwrap_or(Status::New)))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.iter_mut().for_each(|(e, _)| filter.relabel(e));
     Ok(rows)
 }
 
@@ -424,21 +425,29 @@ pub fn level_counts(dict: &Dict, words: bool) -> Result<Vec<LevelCount>> {
     Ok(rows)
 }
 
-/// All items by kind: (known, learning) for characters and for words.
+/// (known, learning) for characters and for words, counted as `level_counts` does: a character
+/// once, by its best reading; a word per reading, and a one-character word of the HSK list is both.
 pub fn totals(dict: &Dict) -> Result<[(usize, usize); 2]> {
     let mut out = [(0, 0); 2];
-    let mut stmt = dict
-        .db
-        .prepare_cached("SELECT kind, status, count(*) FROM items GROUP BY kind, status")?;
+    let mut stmt = dict.db.prepare_cached(
+        "SELECT kind, best, count(*) FROM (
+             SELECT kind, max(CASE status WHEN 'known' THEN 2 WHEN 'learning' THEN 1 ELSE 0 END) AS best
+             FROM items WHERE kind = 'char' GROUP BY hanzi
+             UNION ALL
+             SELECT 'word', CASE i.status WHEN 'known' THEN 2 WHEN 'learning' THEN 1 ELSE 0 END
+             FROM items i LEFT JOIN entries e ON e.simp = i.hanzi AND e.pinyin = i.pinyin
+             WHERE i.kind = 'word' OR e.hsk_word IS NOT NULL)
+         GROUP BY kind, best",
+    )?;
     let rows = stmt.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
     })?;
     for row in rows {
-        let (kind, status, n) = row?;
+        let (kind, best, n) = row?;
         let slot = &mut out[usize::from(kind == "word")];
-        match status.as_str() {
-            "known" => slot.0 += n as usize,
-            "learning" => slot.1 += n as usize,
+        match best {
+            2 => slot.0 += n as usize,
+            1 => slot.1 += n as usize,
             _ => {}
         }
     }
@@ -548,6 +557,25 @@ mod tests {
         );
         let words = level_counts(&d, true).unwrap();
         assert_eq!(words.iter().find(|l| l.level == 3).unwrap().known, 1);
-        assert_eq!(totals(&d).unwrap(), [(1, 1), (1, 0)]);
+        // 爱 and 书 are one-character HSK words: each counts as a character and as a word.
+        assert_eq!(totals(&d).unwrap(), [(1, 1), (2, 1)]);
+        // Both readings of 行 marked: still one character, counted by the better one. Only háng is
+        // in the word list, so only it counts as a word.
+        for reading in by_hanzi(&d, "行").unwrap() {
+            let status = if reading.pinyin == "hang2" {
+                Status::Known
+            } else {
+                Status::Learning
+            };
+            set_status(&d, &reading, status, t0).unwrap();
+        }
+        assert_eq!(totals(&d).unwrap(), [(2, 1), (3, 1)]);
+        // With everything marked in HSK, the top line for words adds up to the table.
+        let in_table: usize = level_counts(&d, true)
+            .unwrap()
+            .iter()
+            .map(|l| l.known + l.learning)
+            .sum();
+        assert_eq!(in_table, 4);
     }
 }
